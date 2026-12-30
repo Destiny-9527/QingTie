@@ -249,6 +249,7 @@ final class DeckPanel: NSPanel {
     }
 }
 final class PanelUI {
+    static let previewWidth: CGFloat = 520
     let model: Picker
     let panel = DeckPanel(
         contentRect: .zero, styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
@@ -256,17 +257,20 @@ final class PanelUI {
         contentRect: .zero, styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
     private var events = Set<AnyCancellable>()
     private var compactWidth: Bool?
+    private var releaseWork: DispatchWorkItem?
     private var screenRect = CGRect.zero
     init(_ model: Picker) {
         self.model = model
         panel.setup()
         preview.setup()
-        preview.contentView = NSHostingView(rootView: PreviewBody(model: model))
+        preview.contentView = nil
         model.objectWillChange.sink { [weak self] in
             DispatchQueue.main.async { self?.layoutPreview() }
         }.store(in: &events)
     }
     func position(on screen: NSScreen) {
+        releaseWork?.cancel()
+        releaseWork = nil
         screenRect = screen.visibleFrame
         let d = model.density
         let narrow = screenRect.width < 1080
@@ -285,13 +289,15 @@ final class PanelUI {
     }
     func layoutPreview() {
         guard model.previewing, model.chosen != nil, panel.isVisible else {
-            if preview.isVisible {
-                panel.removeChildWindow(preview)
-                preview.orderOut(nil)
-            }
+            if preview.parent === panel { panel.removeChildWindow(preview) }
+            if preview.isVisible { preview.orderOut(nil) }
+            if preview.contentView != nil { preview.contentView = nil }
             return
         }
-        let w = min(520, screenRect.width - 32)
+        if preview.contentView == nil {
+            preview.contentView = NSHostingView(rootView: PreviewBody(model: model))
+        }
+        let w = min(Self.previewWidth, screenRect.width - 32)
         let h = min(372, screenRect.maxY - panel.frame.maxY - 26)
         guard h > 60 else { return }
         func rail(_ view: NSView?) -> RailView? {
@@ -323,7 +329,18 @@ final class PanelUI {
     }
     func hide() {
         model.previewing = false
-        panel.orderOut(nil)
         layoutPreview()
+        panel.orderOut(nil)
+        // 连续唤出时复用横排。空闲后连同卡片的 SwiftUI 图片状态一起释放。
+        releaseWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, !self.panel.isVisible else { return }
+            self.panel.contentView = nil
+            self.compactWidth = nil
+            Assets.thumbnails.removeAllObjects()
+            Assets.icons.removeAll()
+        }
+        releaseWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: work)
     }
 }

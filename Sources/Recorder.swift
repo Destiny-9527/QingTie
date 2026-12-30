@@ -56,7 +56,7 @@ final class Recorder {
     }
     var changed: (String?) -> Void = { _ in }
     var denied: () -> Void = {}
-    var captured: () -> Void = {}
+    var captured: (Kind) -> Void = { _ in }
     var allowFirstRead = false
     init(_ library: Library, board: NSPasteboard, settings: UserDefaults) {
         self.board = board
@@ -111,7 +111,7 @@ final class Recorder {
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.version == count, self.enabled, !self.blocked else { return }
                     self.changed(clip.id)
-                    self.captured()
+                    self.captured(clip.kind)
                 }
             }
         } catch { library.failure(ClipError.invalid.rawValue) }

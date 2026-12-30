@@ -43,5 +43,48 @@ extension Tests {
         }
         check(containsPreview(window.contentView!), "系统快速查看持有指定测试文件")
         window.contentView = nil
+
+        guard let screen = NSScreen.main else { throw ClipError.invalid }
+        let ui = PanelUI(model)
+        for panel in [ui.panel, ui.preview] {
+            panel.alphaValue = 0
+            panel.ignoresMouseEvents = true
+        }
+        func openPanel() {
+            ui.position(on: screen)
+            ui.panel.setFrameOrigin(frame.origin)
+            ui.panel.orderBack(nil)
+            ui.panel.contentView?.layoutSubtreeIfNeeded()
+        }
+        let reference = try Clip(Incoming(kind: .files, files: [file]), source: fake)
+        model.start([Row(reference)])
+        openPanel()
+        check(ui.preview.contentView == nil, "未展开时不创建预览内容")
+        model.previewing = true
+        ui.layoutPreview()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        check(ui.preview.contentView.map(containsPreview) == true, "展开预览加载指定文件")
+        ui.hide()
+        check(ui.preview.contentView == nil && ui.preview.parent == nil, "收起时释放快速查看并解除子窗口")
+        do {
+            let previous = ui.panel.contentView
+            openPanel()
+            check(previous != nil && ui.panel.contentView === previous, "连续唤出复用横排")
+        }
+        ui.hide()
+        let key = "temporary-test-cache" as NSString
+        Assets.thumbnails.setObject(NSImage(size: NSSize(width: 4, height: 4)), forKey: key)
+        RunLoop.main.run(until: Date().addingTimeInterval(5.3))
+        check(
+            ui.panel.contentView == nil && Assets.thumbnails.object(forKey: key) == nil,
+            "面板收起空闲后释放卡片与缩略图")
+        openPanel()
+        model.previewing = true
+        ui.layoutPreview()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        check(
+            ui.panel.contentView != nil && ui.preview.contentView.map(containsPreview) == true,
+            "空闲回收后重新打开横排和文件预览")
+        ui.hide()
     }
 }
