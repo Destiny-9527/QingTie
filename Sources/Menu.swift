@@ -56,6 +56,10 @@ extension App {
             add(m, "\(n+1)   \(title)   ×", "unselect." + id)
         }
         if picker.ids.isEmpty { add(m, "按顺序点选要粘贴的卡片") }
+        else if !picker.taking && LocalTool.board.available {
+            m.addItem(.separator())
+            add(m, "贴到看板…", "toBoard")
+        }
         m.popUp(positioning: nil, at: NSPoint(x: 160, y: 36), in: panel.contentView)
     }
     private func queueMenu() -> NSMenu {
@@ -77,7 +81,7 @@ extension App {
             add(sub, "复制一份入队", "qCopy." + String(n))
             add(sub, "从队列移除", "qRemove." + String(n))
             let title =
-                map[id].map { String($0.displayName.prefix(30)).replacingOccurrences(of: "\n", with: " ") }
+                (queue.temporary[id] ?? map[id]).map { String($0.displayName.prefix(30)).replacingOccurrences(of: "\n", with: " ") }
                 ?? "记录已失效"
             add(
                 menu,
@@ -138,6 +142,7 @@ extension App {
         guard let key = sender.representedObject as? String else { return }
         let fields = key.split(separator: ".", maxSplits: 1).map(String.init)
         switch fields[0] {
+        case "toBoard": action(.handoff(.note))
         case "show": DispatchQueue.main.async { [weak self] in self?.show() }
         case "record": setRecording(!recorder.enabled)
         case "ack": notice("")

@@ -16,6 +16,7 @@ import SwiftUI
 #endif
 
 final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    @MainActor private lazy var tools = ToolLink()
     let prefs: UserDefaults
     let shortcut: Shortcut
     let library: Library
@@ -52,6 +53,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var undoID: String?
     private var undoExpiry: DispatchWorkItem?
     private var opening = false
+    var resumeEditor: UUID?
     var recovery: SMAppService { .agent(plistName: RecoveryState.service) }
     var panel: DeckPanel { ui.panel }
 
@@ -83,7 +85,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 settings.history = rows.map(\.clip)
                 if settings.tab == 2 { settings.reload() }
             }
-            if self.panel.isVisible {
+            if self.panel.isVisible && !self.picker.taking {
                 self.picker.sync(
                     rows,
                     preserve: !self.picker.snapshot.isEmpty || !self.picker.query.isEmpty
@@ -103,6 +105,14 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             notice("唤出快捷键冲突，请通过菜单栏重新选择。", sticky: true)
         }
         observe()
+        #if !TESTING
+        do {
+            try tools.start(.clips) { [weak self] request, source in
+                guard let self else { throw ToolChannel.offline }
+                if let screen = try self.receive(request, from: source) { self.ui.show(on: screen) }
+            }
+        } catch { notice("联动暂不可用。") }
+        #endif
         let signal = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
         signal.setEventHandler {
             Assets.thumbnails.removeAllObjects()
@@ -123,6 +133,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     func applicationWillTerminate(_ note: Notification) {
         RecoveryState.disarm()
+        tools.stop()
         timer?.invalidate()
         library.flush()
     }
@@ -210,7 +221,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         listen(NSWorkspace.willPowerOffNotification) { _ in RecoveryState.disarm() }
         listen(NSWorkspace.didActivateApplicationNotification) { app in
             if !app.panel.isVisible || app.handling { return }
-            if app.picker.pinned && !app.panel.isKeyWindow { app.setTarget(PasteTarget()) }
+            if app.picker.staysVisible && !app.panel.isKeyWindow { app.setTarget(PasteTarget()) }
         }
         let center = NotificationCenter.default
         observers.append(
@@ -234,7 +245,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 center.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) {
                     [weak self] _ in
                     DispatchQueue.main.async {
-                        guard let self, !self.handling, !self.picker.pinned, !self.panel.isKeyWindow,
+                        guard let self, !self.handling, !self.picker.staysVisible, !self.panel.isKeyWindow,
                             !self.ui.preview.isKeyWindow
                         else { return }
                         self.hide()
@@ -275,7 +286,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                         return e
                     }
                     if self.picker.key(e, editor: self.panel.firstResponder as? NSTextView) { return nil }
-                } else if e.window == self.panel && !self.panel.isKeyWindow && self.picker.pinned {
+                } else if e.window == self.panel && !self.panel.isKeyWindow && self.picker.staysVisible {
                     self.setTarget(PasteTarget())
                 }
                 return e
@@ -289,6 +300,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         recorder.reset()
         monitor()
         if recorder.blocked {
+            resumeEditor = nil
             hide()
             auxiliary.close()
             picker.queue = PasteQueue()
@@ -303,6 +315,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         target?.screen ?? NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
     }
     func setTarget(_ t: PasteTarget?) {
+        let t = picker.taking && t?.app.bundleIdentifier == LocalTool.board.identifier ? nil : t
         target = t
         picker.targetName = t?.app.localizedName ?? "未知窗口"
         picker.canPaste = AXIsProcessTrusted() && t?.window != nil
@@ -314,7 +327,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         if panel.isVisible {
-            if picker.pinned && !panel.isKeyWindow {
+            if picker.staysVisible && !panel.isKeyWindow {
                 setTarget(PasteTarget())
                 panel.makeKeyAndOrderFront(nil)
                 panel.focusSearch()
@@ -328,6 +341,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func show(favorites: Bool = false) {
         guard !recorder.blocked, !handling, !opening else { return }
         poll()
+        resumeEditor = nil
         setTarget(PasteTarget())
         opening = true
         library.settled { [weak self] in
@@ -348,10 +362,54 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         opening = false
         if panel.isVisible { ui.hide() }
         picker.cancelSearch()
+        if picker.taking {
+            picker.taking = false
+            picker.start(rows)
+        }
     }
+
+    // 先完成选中和目标窗口重置。仅需展示面板的请求才返回所在屏幕。
+    @discardableResult
+    func receive(_ request: ToolRequest, from source: LocalTool) throws -> NSScreen? {
+        guard !recorder.blocked && !handling else { throw ToolFailure("轻贴正忙，请稍后再试。") }
+        switch request {
+        case .resume(let id):
+            guard resumeEditor == id, !picker.taking, let screen else { return nil }
+            resumeEditor = nil
+            picker.sync(rows, preserve: true)
+            return screen
+        case .queue(let lines):
+            let clips = try Self.temporary(lines.map(ToolPart.text), source: source)
+            picker.queue.append(clips)
+            queued()
+            return nil
+        case .take(let parts):
+            guard let screen else { throw ToolChannel.offline }
+            let clips = try Self.temporary(parts, source: source)
+            opening = false
+            resumeEditor = nil
+            picker.start(clips.map(Row.init))
+            picker.taking = true
+            picker.multi = true
+            picker.ids = clips.map(\.id)
+            setTarget(nil)
+            return screen
+        default: throw ToolChannel.interrupted
+        }
+    }
+
     func action(_ command: Action) {
         picker.cancelClick()
+        if picker.taking {
+            switch command {
+            case .editFavorite, .moveFavorite, .favorite, .remove, .undo, .refresh, .appendQueue, .pin:
+                notice("当前是临时取回，关闭面板后回到历史。")
+                return
+            default: break
+            }
+        }
         switch command {
+        case .handoff(let action): handoff(action)
         case .configure: showSettings()
         case .editFavorite(let id): editFavorite(id)
         case .moveFavorite(let id, let step):
@@ -363,7 +421,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .appendQueue(let id): enqueue(id)
         case .createQueue:
             guard !picker.ids.isEmpty else { return }
-            if picker.queue.active {
+            if picker.taking {
+                do { picker.queue.append(try picker.commitClips()) }
+                catch { notice(error.localizedDescription); return }
+                hide()
+            } else if picker.queue.active {
                 for id in picker.ids { picker.queue.append(id) }
             } else {
                 picker.queue.start(picker.ids)
@@ -469,7 +531,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         if !panel.isKeyWindow && recorder.board.name == .general { setTarget(PasteTarget()) }
-        guard let clip = rows.first(where: { $0.clip.id == id })?.clip else {
+        guard let clip = picker.queue.temporary[id] ?? rows.first(where: { $0.clip.id == id })?.clip else {
             notice("队列当前项已失效，请跳过或移除。")
             if !panel.isVisible { show() }
             return
@@ -504,9 +566,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let objects = try Clipboard.prepare(entries, folder: library.folder, plain: usePlain)
             if send && target?.matches() != true { throw PasteFailure.target }
             let count = try Clipboard.write(objects, to: board, expected: before)
-            let representsOriginal = entries.count == 1 && !(usePlain && entries[0].hasBlob)
+            let representsOriginal = entries.count == 1 && !entries[0].temporary && !(usePlain && entries[0].hasBlob)
             recorder.wrote(count, id: representsOriginal ? entries[0].id : nil)
-            let stay = picker.pinned
+            let stay = picker.pinned && !picker.taking
             handling = true
             if picker.previewing {
                 picker.previewing = false
@@ -536,7 +598,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                         self.picker.multi = false
                         self.picker.ids = []
                     }
-                    if entries.count == 1 { self.library.submit { try $0.touch(entries[0].id) } }
+                    if entries.count == 1 && !entries[0].temporary { self.library.submit { try $0.touch(entries[0].id) } }
                     if !send { self.notice("已复制，请在目标位置按 ⌘V。") }
                 } catch {
                     self.notice(error.localizedDescription)

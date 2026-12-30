@@ -183,6 +183,51 @@ extension Tests {
         instance.commit(.copy)
         RunLoop.main.run(until: Date().addingTimeInterval(0.16))
         check(board.data(forType: .rtf) == Data("rich".utf8), "仅复制仍保留原始格式")
+        let unchanged = board.changeCount
+        instance.picker.queue.start([c.id, a.id])
+        instance.picker.queue.advance(sent: c.id)
+        instance.picker.queue.locked = true
+        try instance.receive(.queue(["重复", "重复"]), from: .capture)
+        let q2 = instance.picker.queue
+        check(q2.current == a.id && q2.index == 1 && q2.locked && q2.ids.count == 4 &&
+              q2.temporary.count == 2 && q2.ids[2] != q2.ids[3] && board.changeCount == unchanged,
+              "轻截逐行追加保留重复行、原有进度、锁定及剪贴板")
+        let parts: [ToolPart] = [.image(png), .text("核对数据"), .text("https://example.com")]
+        let screen = try instance.receive(.take(parts), from: .board)
+        let clips = try instance.picker.commitClips()
+        check(screen != nil && instance.picker.taking && instance.picker.multi && !instance.picker.canPaste &&
+              clips.count == 3 && board.changeCount == unchanged && instance.picker.queue.ids == q2.ids,
+              "实际取回只预选，不向看板粘贴，保持剪贴板和队列")
+        check(clips.map(\.kind) == [.image, .text, .link], "看板取回保留图文与链接顺序")
+        let packet = try App.packet(.note, clips: clips, folder: root)
+        check(packet == .note([.image(png), .text("核对数据"), .text("https://example.com")]), "整组交接内容一致")
+        for (command, mode) in [(ToolAction.edit, ToolRequest.Picture.edit), (.recognize, .recognize), (.pin, .pin)] {
+            let call = try App.packet(command, clips: [clips[0]], folder: root)
+            check(call == .picture(mode, png) && board.changeCount == unchanged, "调轻截不改变剪贴板")
+        }
+        instance.commit(.copy)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.16))
+        check(board.data(forType: .rtfd) != nil && instance.picker.queue.ids == q2.ids && !instance.picker.taking,
+              "临时取回图文组合输出保持原队列")
+        try instance.receive(.take(parts), from: .board)
+        instance.action(.createQueue)
+        let appended = instance.picker.queue
+        check(appended.ids.prefix(q2.ids.count) == q2.ids[...] && appended.index == q2.index &&
+              appended.locked && appended.ids.count == 7 && !instance.picker.taking,
+              "明确追加图文至队尾，保留原进度和完成后保留选项")
+        instance.picker.queue = PasteQueue()
+        try instance.receive(.take(parts), from: .board)
+        instance.action(.createQueue)
+        check(instance.picker.queue.temporary.count == 3 && !instance.picker.taking,
+              "关闭面板后逐条队列持有临时副本")
+        for clip in clips {
+            instance.next()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.16))
+            let same = clip.kind == .image ? board.data(forType: .png) == png : board.string(forType: .string) == clip.text
+            check(same, "不依赖原历史记录逐条输出 " + clip.kind.rawValue)
+        }
+        check(instance.picker.queue.temporary.isEmpty && !instance.picker.queue.active &&
+              !instance.rows.contains(where: { $0.clip.temporary }), "完成后释放副本，不写入历史")
         instance.library.flush()
         try renderSettings(root: root, clips: revised, preferences: prefs)
     }

@@ -50,6 +50,7 @@ enum Clipboard {
         return board.changeCount == version ? result : nil
     }
     static func blob(_ c: Clip, folder: URL) throws -> Data {
+        if let bytes = c.inlineImage { return bytes }
         guard let d = try? Data(contentsOf: History.blob(in: folder, id: c.id), options: .mappedIfSafe),
             d.count == c.bytes
         else { throw ClipError.missing }

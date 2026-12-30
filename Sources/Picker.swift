@@ -56,7 +56,15 @@ enum Category: String, CaseIterable {
         }
     }
 }
+enum ToolAction: String, CaseIterable {
+    case edit = "用轻截标注…"
+    case recognize = "提取文字…"
+    case pin = "贴图对照"
+    case note = "贴到看板…"
+    case task = "设为待办…"
+}
 enum Action {
+    case handoff(ToolAction)
     case paste, plain, copy, close, preview
     case configure, createQueue, queueNext, queueMenu
     case editFavorite(String)
@@ -88,6 +96,8 @@ final class Picker: ObservableObject {
     @Published var pinned: Bool { didSet { preferences.set(pinned, forKey: "pinned") } }
     @Published var group: String?
     @Published var queue = PasteQueue()
+    @Published var taking = false
+    var staysVisible: Bool { pinned || taking }
     @Published var nextKey = "下一条"
     private var clickWork: DispatchWorkItem?
     func cancelClick() {

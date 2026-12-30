@@ -49,7 +49,9 @@ struct Deck: View {
     @ViewBuilder var header: some View {
         HStack(spacing: narrow ? 4 : 9) {
             Search(model: model).frame(width: narrow ? 175 : 231, height: 30)
-            if narrow {
+            if model.taking {
+                Label("来自看板 · 临时取回", systemImage: "rectangle.stack").foregroundStyle(Color.jade)
+            } else if narrow {
                 Menu(model.category.rawValue) {
                     ForEach(Category.allCases, id: \.self) { cat in
                         Button(cat.rawValue) {
@@ -91,7 +93,7 @@ struct Deck: View {
                     .background(
                         model.multi ? Color.jade.opacity(0.15) : .clear, in: RoundedRectangle(cornerRadius: 8))
             }
-            tool(model.pinned ? "pin.fill" : "pin", "固定面板，粘贴后保持展开", on: model.pinned) { model.act(.pin) }
+            if !model.taking { tool(model.pinned ? "pin.fill" : "pin", "固定面板，粘贴后保持展开", on: model.pinned) { model.act(.pin) } }
             Divider().frame(height: 16)
             tool(
                 model.enabled ? "pause.circle" : "play.circle", model.enabled ? "暂停记录" : "开始记录",

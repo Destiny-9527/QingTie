@@ -60,6 +60,9 @@ struct Favorite: Codable, Equatable {
 }
 struct Clip: Codable, Identifiable {
     let id: String
+    // 看板与轻截发来的内容仅供本次操作，允许多条相同内容有不同的队列位置。
+    var inlineImage: Data?
+    var temporary: Bool { id.hasPrefix("transfer-") }
     let kind: Kind
     let text: String
     let files: [URL]
@@ -97,14 +100,15 @@ struct Clip: Codable, Identifiable {
     var searchValue: String {
         [title, source.name, kind.rawValue, alias, group].joined(separator: " ").foldForSearch
     }
-    init(_ input: Incoming, source: Source, date: Date = Date()) throws {
+    init(_ input: Incoming, source: Source, date: Date = Date(), temporary: Bool = false) throws {
         var hash = SHA256()
         for item in [input.kind.rawValue, input.text, input.format] + input.files.map(\.absoluteString) {
             hash.update(data: Data(item.utf8))
             hash.update(data: Data([0]))
         }
         if let extra = input.extra { hash.update(data: extra) }
-        id = hash.finalize().map { String(format: "%02x", $0) }.joined()
+        if temporary { inlineImage = input.extra }
+        id = temporary ? "transfer-" + UUID().uuidString : hash.finalize().map { String(format: "%02x", $0) }.joined()
         kind = input.kind
         text = input.text
         files = input.files

@@ -47,9 +47,12 @@ struct Picture: View {
                     return
                 }
                 let u = History.blob(in: folder, id: clip.id)
+                let bytes = clip.inlineImage
                 let limit = full ? 1800 : 520
                 let thumb = await Task.detached(priority: .utility) { () -> CGImage? in
-                    guard let src = CGImageSourceCreateWithURL(u as CFURL, nil) else { return nil }
+                    let source = bytes.map { CGImageSourceCreateWithData($0 as CFData, nil) }
+                        ?? CGImageSourceCreateWithURL(u as CFURL, nil)
+                    guard let src = source else { return nil }
                     return CGImageSourceCreateThumbnailAtIndex(
                         src, 0,
                         [
@@ -62,7 +65,7 @@ struct Picture: View {
                 guard !Task.isCancelled else { return }
                 if let thumb {
                     let im = NSImage(cgImage: thumb, size: .zero)
-                    if !full {
+                    if !full && bytes == nil {
                         Assets.thumbnails.setObject(im, forKey: key, cost: thumb.bytesPerRow * thumb.height)
                     }
                     image = im
@@ -179,7 +182,7 @@ struct Card: View {
                 }
                 Text(c.group.isEmpty ? row.label : c.group).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 0)
-                Image(systemName: c.favorite ? "star.fill" : "star").foregroundStyle(
+                Image(systemName: c.temporary ? "clock" : (c.favorite ? "star.fill" : "star")).foregroundStyle(
                     c.favorite ? Color.orange : Color.secondary.opacity(0.7))
                 Text(index < 9 ? "⌘ \(index+1)" : "").frame(width: 24, alignment: .trailing)
             }.font(.system(size: 11)).foregroundStyle(.secondary).padding(.horizontal, 11).frame(

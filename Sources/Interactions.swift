@@ -39,11 +39,19 @@ struct PasteQueue {
     var active: Bool { !ids.isEmpty }
     var progress: String { current == nil ? "已完成" : "\(index+1)/\(ids.count)" }
     mutating func start(_ ids: [String]) {
+        temporary.removeAll()
         self.ids = ids
         index = 0
         locked = false
     }
+    private(set) var temporary = [String: Clip]()
     mutating func append(_ id: String) { ids.append(id) }
+    mutating func append(_ clips: [Clip]) {
+        for clip in clips {
+            if clip.temporary { temporary[clip.id] = clip }
+            append(clip.id)
+        }
+    }
     mutating func advance(sent id: String) {
         guard current == id else { return }
         index += 1
@@ -54,7 +62,8 @@ struct PasteQueue {
     mutating func skip() { if current != nil { index += 1 } }
     mutating func remove(_ n: Int) {
         guard ids.indices.contains(n) else { return }
-        ids.remove(at: n)
+        let id = ids.remove(at: n)
+        if !ids.contains(id) { temporary.removeValue(forKey: id) }
         if n < index { index -= 1 }
         if ids.isEmpty { self = PasteQueue() }
     }
@@ -67,7 +76,7 @@ extension Picker {
     var favoriteGroups: [String] { Set(snapshot.filter { $0.clip.favorite }.map { $0.clip.group }).sorted() }
     var queueTitle: String {
         var title = "逐条贴 " + queue.progress
-        if let next = queue.current, let c = snapshot.first(where: { $0.clip.id == next })?.clip {
+        if let next = queue.current, let c = queue.temporary[next] ?? snapshot.first(where: { $0.clip.id == next })?.clip {
             title += " · " + (c.alias.isEmpty ? c.kind.rawValue : String(c.alias.prefix(8)))
         }
         return title

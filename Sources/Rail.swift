@@ -159,7 +159,7 @@ final class RailView: NSScrollView {
         let point = canvas.convert(start, from: nil)
         let box = cardFrame(n)
         if point.y < box.minY + 30 && (box.maxX - 57...box.maxX - 34).contains(point.x) {
-            model.act(.favorite(id))
+            if !model.taking { model.act(.favorite(id)) }
             return
         }
         model.click(n, twice: e.clickCount >= 2, cmd: e.modifierFlags.contains(.command))
@@ -175,6 +175,7 @@ final class RailView: NSScrollView {
             "收藏上移", "收藏下移",
         ]
         for n in [0, 4, 6, 7, 1, 2, 5, 3] {
+            if c.temporary && ![1, 2].contains(n) { continue }
             let title = titles[n]
             if n >= 6 && model.category != .favorite { continue }
             if model.multi && n == 2 { continue }
@@ -182,7 +183,26 @@ final class RailView: NSScrollView {
             item.target = self
             item.tag = n
         }
+        if !model.multi && c.kind != .files {
+            var tools = [ToolAction]()
+            if c.kind == .image && LocalTool.capture.available { tools += [.edit, .recognize, .pin] }
+            if !c.temporary && LocalTool.board.available {
+                tools.append(.note)
+                if c.kind != .image { tools.append(.task) }
+            }
+            if !tools.isEmpty { menu.addItem(.separator()) }
+            for action in tools {
+                let item = menu.addItem(withTitle: action.rawValue, action: #selector(handoff(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = action.rawValue
+            }
+        }
         NSMenu.popUpContextMenu(menu, with: e, for: self)
+    }
+    @objc private func handoff(_ item: NSMenuItem) {
+        guard let key = item.representedObject as? String, let action = ToolAction(rawValue: key),
+              model.chosen == menuID else { return }
+        model.act(.handoff(action))
     }
     @objc func contextAction(_ item: NSMenuItem) {
         guard let menuID else { return }
