@@ -65,7 +65,7 @@
 
 ## 构建
 
-需要 macOS、Xcode 工具链和可用的图形桌面。已在 Apple 芯片上构建。仅使用系统框架。
+需要 macOS 15、Swift 6 工具链和可用的图形桌面。已在 Apple 芯片上构建。联动使用仓库内的 `Vendor/ToolLink` 固定源码构建静态库，单独构建无需安装其他工具。轻贴接收逐行追加、材料预选和取消标注后的会话返回。更新公共包时从 ToolLink 工程执行 `python3 Tools/export.py clips <轻贴工程目录>`。
 
 ```sh
 git clone https://github.com/Destiny-9527/QingTie.git

@@ -36,7 +36,11 @@ with tempfile.TemporaryDirectory(prefix="qt-probe-") as directory:
     if "--smoke" in sys.argv:
         state.write_text(state.read_text().replace('Bundle.main.bundleIdentifier == id + ".preview"', "true"))
         probe = root / "Smoke"
-        run("swiftc", "-D", "TESTING", "-parse-as-library", "Tests/Recovery/Smoke.swift",
+        import platform
+        target = platform.machine() + "-apple-macosx15.0"
+        run("bash", "Vendor/ToolLink/Tools/build-library.sh", root, target)
+        run("swiftc", "-D", "TESTING", "-target", target, "-I", root, "-L", root, "-lToolLinkKit",
+            "-parse-as-library", "Tests/Recovery/Smoke.swift",
             *sorted(Path("Sources").glob("*.swift")), state, "-o", probe)
         run(probe)
         sys.exit(0)

@@ -1,3 +1,4 @@
+import ToolLinkKit
 import AppKit
 import ServiceManagement
 import SwiftUI
@@ -54,6 +55,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var undoExpiry: DispatchWorkItem?
     private var opening = false
     var resumeEditor: UUID?
+    var sendingHandoff = false
     var recovery: SMAppService { .agent(plistName: RecoveryState.service) }
     var panel: DeckPanel { ui.panel }
 
@@ -113,8 +115,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         observe()
         #if !TESTING
         do {
-            try tools.start(.clips) { [weak self] request, source in
-                guard let self else { throw ToolChannel.offline }
+            try tools.start(.clips, actions: [.appendQueue, .prepareSelection, .resumeSelection]) { [weak self] request, source in
+                guard let self else { throw ToolFailure.offline }
                 if let screen = try self.receive(request, from: source) { self.ui.show(on: screen) }
             }
         } catch { notice("联动暂不可用。") }
@@ -130,7 +132,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.library.submit { try $0.prune() }
         }.tolerance = 90
         if !prefs.bool(forKey: "welcomed") && !CommandLine.arguments.contains("--recovered") {
-            DispatchQueue.main.async { [weak self] in self?.show() }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.picker.taking else { return }
+                self.show()
+            }
         }
     }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -391,7 +396,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             queued()
             return nil
         case .take(let parts):
-            guard let screen else { throw ToolChannel.offline }
+            if picker.taking || (picker.multi && !picker.ids.isEmpty && panel.isVisible) {
+                throw ToolFailure("请先完成或关闭轻贴中当前的选择。")
+            }
+            guard let screen else { throw ToolFailure.offline }
             let clips = try Self.temporary(parts, source: source)
             opening = false
             resumeEditor = nil
@@ -401,7 +409,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             picker.ids = clips.map(\.id)
             setTarget(nil)
             return screen
-        default: throw ToolChannel.interrupted
+        default: throw ToolFailure.interrupted
         }
     }
 

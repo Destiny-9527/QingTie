@@ -1,3 +1,4 @@
+import ToolLinkKit
 import AppKit
 
 extension App {
@@ -40,12 +41,16 @@ extension App {
     }
 
     func handoff(_ action: ToolAction) {
+        guard !sendingHandoff else { return }
         do {
             let clips = try picker.commitClips()
             let folder = library.folder
-            let returnID = action == .edit && !picker.taking ? UUID() : nil
+            let canResume = LocalTool.clips.actions(in: Bundle.main.infoDictionary ?? [:]).contains(.resumeSelection)
+            let returnID = action == .edit && !picker.taking && canResume ? UUID() : nil
+            sendingHandoff = true
             resumeEditor = returnID
             Task { @MainActor in
+                defer { sendingHandoff = false }
                 do {
                     let packet = try await Task.detached(priority: .userInitiated) {
                         try App.packet(action, clips: clips, folder: folder, returnID: returnID)

@@ -1,3 +1,4 @@
+import ToolLinkKit
 import AppKit
 import ServiceManagement
 
@@ -56,7 +57,7 @@ extension App {
             add(m, "\(n+1)   \(title)   ×", "unselect." + id)
         }
         if picker.ids.isEmpty { add(m, "按顺序点选要粘贴的卡片") }
-        else if !picker.taking && LocalTool.board.available {
+        else if !picker.taking && LocalTool.board.availableActions.contains(.noteDraft) {
             m.addItem(.separator())
             add(m, "贴到看板…", "toBoard")
         }

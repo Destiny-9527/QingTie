@@ -5,6 +5,11 @@ mode=${1:-local}
 mkdir -p .build dist
 arch=$(uname -m)
 flags=(-swift-version 5 -target "$arch-apple-macosx15.0" -parse-as-library)
+target="$arch-apple-macosx15.0"
+helperFlags=("${flags[@]}")
+toolkit=".build/tool-link-$target"
+bash Vendor/ToolLink/Tools/build-library.sh "$toolkit" "$target"
+flags+=(-I "$toolkit" -L "$toolkit" -lToolLinkKit)
 if [[ "$mode" == test ]]; then
     if [[ "${2:-}" == --benchmark ]]; then flags+=(-O -whole-module-optimization); fi
     swiftc "${flags[@]}" -D TESTING Sources/*.swift Helper/RecoveryState.swift Tests/*.swift -o .build/Tests
@@ -40,7 +45,7 @@ if [[ "$mode" == preview ]];then
 fi
 cp Helper/*.plist "$app/Contents/Library/LaunchAgents/"
 plutil -lint "$app/Contents/Info.plist" "$app/Contents/Library/LaunchAgents/"*.plist
-swiftc "${flags[@]}" -O -whole-module-optimization Helper/*.swift -o "$app/Contents/MacOS/QingTieRecovery"
+swiftc "${helperFlags[@]}" -O -whole-module-optimization Helper/*.swift -o "$app/Contents/MacOS/QingTieRecovery"
 swiftc "${flags[@]}" -O -whole-module-optimization Sources/*.swift Helper/RecoveryState.swift -o "$app/Contents/MacOS/QingTie"
 codesign --force --sign "$identity" --identifier local.qingtie.recovery "$app/Contents/MacOS/QingTieRecovery"
 codesign --force --sign "$identity" "$app"

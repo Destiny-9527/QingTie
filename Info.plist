@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
+    <key>ToolCapabilities</key>
+    <array>
+        <string>clips.queue.append@1</string>
+        <string>clips.selection.prepare@1</string>
+        <string>clips.selection.resume@1</string>
+    </array>
     <key>ToolHandoff</key><true/>
     <key>CFBundleName</key><string>轻贴</string>
     <key>CFBundleDisplayName</key><string>轻贴</string>

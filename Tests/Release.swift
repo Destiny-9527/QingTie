@@ -1,3 +1,4 @@
+import ToolLinkKit
 import AppKit
 import Carbon.HIToolbox
 import QuickLookUI
@@ -194,6 +195,13 @@ extension Tests {
               "轻截逐行追加保留重复行、原有进度、锁定及剪贴板")
         let parts: [ToolPart] = [.image(png), .text("核对数据"), .text("https://example.com")]
         let screen = try instance.receive(.take(parts), from: .board)
+        let selectedIDs = instance.picker.ids
+        do {
+            try instance.receive(.take([.text("不要覆盖")]), from: .board)
+            check(false, "重复取回必须保护原选择")
+        } catch is ToolFailure {
+            check(instance.picker.ids == selectedIDs && instance.picker.taking, "第二次取回不会覆盖第一组材料")
+        }
         let clips = try instance.picker.commitClips()
         check(screen != nil && instance.picker.taking && instance.picker.multi && !instance.picker.canPaste &&
               clips.count == 3 && board.changeCount == unchanged && instance.picker.queue.ids == q2.ids,
@@ -220,6 +228,14 @@ extension Tests {
         instance.action(.createQueue)
         check(instance.picker.queue.temporary.count == 3 && !instance.picker.taking,
               "关闭面板后逐条队列持有临时副本")
+        if let screen {
+            instance.ui.position(on: screen)
+            instance.ui.hide()
+            RunLoop.main.run(until: Date().addingTimeInterval(5.6))
+            check(instance.panel.contentView == nil && instance.picker.queue.temporary.count == 3,
+                  "收起超过五秒后释放预览，队列仍持有独立图片")
+            instance.ui.position(on: screen)
+        }
         for clip in clips {
             instance.next()
             RunLoop.main.run(until: Date().addingTimeInterval(0.16))
@@ -228,6 +244,28 @@ extension Tests {
         }
         check(instance.picker.queue.temporary.isEmpty && !instance.picker.queue.active &&
               !instance.rows.contains(where: { $0.clip.temporary }), "完成后释放副本，不写入历史")
+        let ticket = UUID()
+        instance.resumeEditor = ticket
+        instance.picker.query = "第一"
+        let invalidReturn = try instance.receive(.resume(UUID()), from: .capture)
+        check(invalidReturn == nil && instance.resumeEditor == ticket, "过期返回不影响新会话")
+        let returned = try instance.receive(.resume(ticket), from: .capture)
+        let repeated = try instance.receive(.resume(ticket), from: .capture)
+        check(returned != nil && repeated == nil && instance.picker.query == "第一", "取消标注只返回一次并保留搜索词")
+        do {
+            _ = try App.packet(.note, clips: [clips[0], gone], folder: root)
+            check(false, "图片和文件不能混发")
+        } catch let error as ToolFailure {
+            check(error.message.contains("取消勾选文件"), "文件混选提示明确，整批没有生成便签")
+        }
+        instance.recorder.blocked = true
+        do {
+            try instance.receive(.queue(["锁屏中"]), from: .capture)
+            check(false, "锁屏期间不应收到队列项")
+        } catch is ToolFailure {
+            check(instance.picker.queue.ids.isEmpty, "锁屏期间拒绝新队列项")
+        }
+        instance.recorder.blocked = false
         instance.library.flush()
         try renderSettings(root: root, clips: revised, preferences: prefs)
     }

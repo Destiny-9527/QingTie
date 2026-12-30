@@ -1,0 +1,177 @@
+{
+  "status": "ToolLink v1 · 本机联动。legacyCase 对应原有 ToolRequest。",
+  "registryRevision": 1,
+  "roles": {
+    "capture": {
+      "name": "轻截",
+      "bundleID": "local.qingjie.capture"
+    },
+    "clips": {
+      "name": "轻贴",
+      "bundleID": "local.qingtie.clipboard"
+    },
+    "board": {
+      "name": "GlowBoard",
+      "bundleID": "local.glowboard.app"
+    }
+  },
+  "payloadTypes": {
+    "image": "PNG 或 TIFF 成图字节，不传路径。",
+    "returnID": "由轻贴生成的会话 UUID，只用于取消标注时回到原会话。",
+    "text": "用户明确选定的文字或链接字符串。",
+    "orderedParts": "非空有序列表，每项为 text 或 image。顺序和重复项均保留。",
+    "orderedLines": "非空有序文字列表，每项由用户勾选并确认，允许不同位置的值相同。"
+  },
+  "compatibility": {
+    "legacyMarker": "ToolHandoff",
+    "wire": "ToolRequest · 二进制属性列表，顶层为单元素数组。成功回包为单元素空字符串数组。",
+    "returnMeaning": "onSuccess 是对调用方可展示结果的解释，旧通道不返回这些名称。",
+    "maxEncodedBytes": 132000000,
+    "manifestKey": "ToolCapabilities"
+  },
+  "actions": [
+    {
+      "id": "capture.image.edit@1",
+      "provider": "capture",
+      "allowedCallers": [
+        "clips"
+      ],
+      "legacyCase": "picture.edit",
+      "input": "image + returnID?",
+      "onSuccess": "editorOpened",
+      "effect": "打开成图副本。取消时可以凭 returnID 请求返回轻贴，不自动复制或写文件。",
+      "symbol": "editImage"
+    },
+    {
+      "id": "capture.image.ocr@1",
+      "provider": "capture",
+      "allowedCallers": [
+        "clips"
+      ],
+      "legacyCase": "picture.recognize",
+      "input": "image",
+      "onSuccess": "recognitionOpened",
+      "effect": "启动识字窗口。识别是否成功由轻截显示，不隐式翻译或回传原文。",
+      "symbol": "recognizeImage"
+    },
+    {
+      "id": "capture.image.pin@1",
+      "provider": "capture",
+      "allowedCallers": [
+        "clips",
+        "board"
+      ],
+      "legacyCase": "picture.pin",
+      "input": "image",
+      "onSuccess": "pinOpened",
+      "effect": "只生成临时贴图，不复制、不改变原材料。",
+      "symbol": "pinImage"
+    },
+    {
+      "id": "board.note.draft@1",
+      "provider": "board",
+      "allowedCallers": [
+        "capture",
+        "clips"
+      ],
+      "legacyCase": "note",
+      "input": "orderedParts",
+      "onSuccess": "draftOpened",
+      "effect": "只打开草稿。看板确认后保存独立副本，取消不落盘。",
+      "symbol": "noteDraft"
+    },
+    {
+      "id": "board.task.draft@1",
+      "provider": "board",
+      "allowedCallers": [
+        "capture",
+        "clips"
+      ],
+      "legacyCase": "task",
+      "input": "text",
+      "onSuccess": "draftOpened",
+      "effect": "只带正文。面板、时间与最终确认归看板，到点通知独立设置。",
+      "symbol": "taskDraft"
+    },
+    {
+      "id": "clips.queue.append@1",
+      "provider": "clips",
+      "allowedCallers": [
+        "capture"
+      ],
+      "legacyCase": "queue",
+      "input": "orderedLines",
+      "onSuccess": "appended",
+      "effect": "用户已确认，逐条追加到队尾。相同行保留，原进度和锁定设置不变，不自动粘贴。",
+      "symbol": "appendQueue"
+    },
+    {
+      "id": "clips.selection.prepare@1",
+      "provider": "clips",
+      "allowedCallers": [
+        "board"
+      ],
+      "legacyCase": "take",
+      "input": "orderedParts",
+      "onSuccess": "preselected",
+      "effect": "只在内存中临时预选。取回不入历史、不加入队列，不向前台粘贴。",
+      "symbol": "prepareSelection"
+    },
+    {
+      "id": "clips.selection.resume@1",
+      "provider": "clips",
+      "allowedCallers": [
+        "capture"
+      ],
+      "legacyCase": "resume",
+      "input": "returnID",
+      "onSuccess": "bestEffort",
+      "effect": "只尝试恢复发起标注时的会话。过期忽略，应用退出后不唤起。",
+      "symbol": "resumeSelection"
+    }
+  ],
+  "separateChannels": [
+    {
+      "channel": "local.glowboard.app.events.v1",
+      "kind": "event",
+      "publisher": "board",
+      "exampleConsumer": "灵宠岛",
+      "examples": [
+        "task.due",
+        "task.completed",
+        "task.reminderCancelled",
+        "task.deleted"
+      ],
+      "sensitiveContent": false,
+      "usage": "仅作为状态提示。不能据此写数据、获取正文或推定用户授权。"
+    },
+    {
+      "channel": "ReminderWire",
+      "kind": "confirmedWrite",
+      "provider": "board",
+      "caller": "灵宠岛",
+      "operations": [
+        "options",
+        "create",
+        "receipt"
+      ],
+      "usage": "沿用现有单独授权和请求编号回执，不能通过普通草稿能力绕过确认。"
+    }
+  ],
+  "legacyActions": {
+    "capture": [
+      "capture.image.edit@1",
+      "capture.image.ocr@1",
+      "capture.image.pin@1"
+    ],
+    "clips": [
+      "clips.queue.append@1",
+      "clips.selection.prepare@1",
+      "clips.selection.resume@1"
+    ],
+    "board": [
+      "board.note.draft@1",
+      "board.task.draft@1"
+    ]
+  }
+}

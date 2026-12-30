@@ -1,3 +1,4 @@
+import ToolLinkKit
 import AppKit
 import SwiftUI
 
@@ -185,10 +186,16 @@ final class RailView: NSScrollView {
         }
         if !model.multi && c.kind != .files {
             var tools = [ToolAction]()
-            if c.kind == .image && LocalTool.capture.available { tools += [.edit, .recognize, .pin] }
-            if !c.temporary && LocalTool.board.available {
-                tools.append(.note)
-                if c.kind != .image { tools.append(.task) }
+            if c.kind == .image {
+                let capture = LocalTool.capture.availableActions
+                if capture.contains(.editImage) { tools.append(.edit) }
+                if capture.contains(.recognizeImage) { tools.append(.recognize) }
+                if capture.contains(.pinImage) { tools.append(.pin) }
+            }
+            if !c.temporary {
+                let board = LocalTool.board.availableActions
+                if board.contains(.noteDraft) { tools.append(.note) }
+                if c.kind != .image && board.contains(.taskDraft) { tools.append(.task) }
             }
             if !tools.isEmpty { menu.addItem(.separator()) }
             for action in tools {
