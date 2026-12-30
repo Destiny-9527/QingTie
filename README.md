@@ -1,7 +1,7 @@
 <p align="center"><img src="docs/images/icon.png" width="104" alt="轻贴图标"></p>
 <h1 align="center">轻贴 · QingTie</h1>
 <p align="center">一排放在屏幕底部的剪贴板历史。按 ⌃⌥V 找回上一条，按空格看清再贴。</p>
-<p align="center">macOS 15+　·　Swift / AppKit / SwiftUI　·　本地存储　·　0.2.1 试用版</p>
+<p align="center">macOS 15+　·　Swift / AppKit / SwiftUI　·　本地存储　·　0.2.2 试用版</p>
 
 ![标准面板里，当前文字在最左，上一张截图已选中](docs/images/panel.png)
 
