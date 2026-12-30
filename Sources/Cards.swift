@@ -28,6 +28,7 @@ struct Picture: View {
     let clip: Clip
     let folder: URL
     var full = false
+    @Environment(\.displayScale) private var displayScale
     @State private var image: NSImage?
     @State private var failed = false
     var body: some View {
@@ -48,7 +49,7 @@ struct Picture: View {
                 }
                 let u = History.blob(in: folder, id: clip.id)
                 let bytes = clip.inlineImage
-                let limit = full ? 1800 : 520
+                let limit = full ? Int(PanelUI.previewWidth * displayScale) : 520
                 let thumb = await Task.detached(priority: .utility) { () -> CGImage? in
                     let source = bytes.map { CGImageSourceCreateWithData($0 as CFData, nil) }
                         ?? CGImageSourceCreateWithURL(u as CFURL, nil)

@@ -298,9 +298,11 @@ final class History {
         if let stored, stored.isRegularFile != true { throw ClipError.store }
         let needsFile = c.hasBlob && stored?.fileSize != c.bytes
         if needsFile, let data = input.extra {
+            // 常驻的目录 URL 可能缓存旧容量。每次写新图前从文件系统取当前值。
             if c.kind == .image,
-                let free = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityKey])
-                    .volumeAvailableCapacity, free < c.bytes + 256_000_000
+                let attributes = try? FileManager.default.attributesOfFileSystem(forPath: folder.path),
+                let free = attributes[.systemFreeSize] as? NSNumber,
+                free.int64Value < Int64(c.bytes) + 256_000_000
             {
                 throw ClipError.disk
             }

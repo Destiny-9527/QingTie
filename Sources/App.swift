@@ -73,7 +73,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         refreshKeys()
         updateStatus()
         recorder.changed = { [weak self] id in self?.picker.current = id }
-        recorder.captured = { [weak self] in self?.lastCaptured = Date() }
+        recorder.captured = { [weak self] kind in
+            guard let self else { return }
+            self.lastCaptured = Date()
+            if kind == .image && self.picker.problem == ClipError.disk.rawValue {
+                self.notice("图片保存已恢复")
+            }
+        }
         recorder.denied = { [weak self] in
             self?.updateStatus()
             self?.notice("剪贴板访问受限。请在系统设置中允许轻贴读取，然后重新开始记录。", sticky: true)
@@ -170,8 +176,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard timer == nil else { return }
             activity = ProcessInfo.processInfo.beginActivity(
                 options: .userInitiatedAllowingIdleSystemSleep, reason: "记录用户复制的新内容")
-            let t = Timer(timeInterval: 0.3, repeats: true) { [weak self] _ in self?.poll() }
-            t.tolerance = 0.05
+            // 为相隔 100 ms 的连续复制留出调度余量。计数未变时不读取内容。
+            let t = Timer(timeInterval: 0.07, repeats: true) { [weak self] _ in self?.poll() }
+            t.tolerance = 0.007
             RunLoop.main.add(t, forMode: .common)
             timer = t
         } else {

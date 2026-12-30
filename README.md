@@ -1,11 +1,13 @@
 <p align="center"><img src="docs/images/icon.png" width="104" alt="轻贴图标"></p>
 <h1 align="center">轻贴 · QingTie</h1>
 <p align="center">一排放在屏幕底部的剪贴板历史。按 ⌃⌥V 找回上一条，按空格看清再贴。</p>
-<p align="center">macOS 15+　·　Swift / AppKit / SwiftUI　·　本地存储　·　0.2.0 试用版</p>
+<p align="center">macOS 15+　·　Swift / AppKit / SwiftUI　·　本地存储　·　0.2.1 试用版</p>
 
 ![标准面板里，当前文字在最左，上一张截图已选中](docs/images/panel.png)
 
 刚复制了一段话，却想贴上一张截图？**⌘V** 仍然粘贴刚复制的话。按 **⌃⌥V**，轻贴会在确认第一张就是当前剪贴板时选中第二张。看一眼绿色描边，再按回车。
+
+0.2.1 改善了连续复制的收录率。写入新图前会重新检查可用空间，空间恢复后可直接继续保存。面板收起约 5 秒后会释放卡片与缩略图，历史原件保留。
 
 ## 先试一次
 
@@ -78,6 +80,8 @@ open .build/preview/轻贴.app
 | `./build.sh local` | 使用本机 Apple Development 身份，生成 `dist/轻贴.app`、ZIP 和 SHA256SUMS.txt。多身份时用环境变量 `QT_SIGNING_ID` 指定签名身份 |
 | `./build.sh test` | 使用临时数据库、独立剪贴板及测试窗口，不碰系统剪贴板内容 |
 | `./build.sh test --benchmark` | 优化构建，附加 5,000 条混合样本的 100 次搜索测量 |
+
+存储回归测试可单独运行 `python3 Tests/Storage/run.py`。它会创建和卸载一个临时稀疏磁盘映像，检查可用空间变化前后的图片保存行为。
 
 开发签名供本机试用，未做公证。开启后台服务前请先把应用放在稳定路径。建议一次只运行一个版本，避免抢占相同的唤出键。
 
