@@ -23,7 +23,8 @@ extension App {
         m.addItem(.separator())
         add(m, "打开时选中最新一条", "latest", checked: picker.latest)
         add(m, "打开时选中上一条", "previous", checked: !picker.latest)
-        add(m, "单击直接粘贴", "single", checked: picker.singleClick)
+        add(m, "快捷键与粘贴操作…", "preferences")
+        add(m, "历史与空间…", "space")
         add(m, "固定面板", "pin", checked: picker.pinned)
         let appearance = NSMenu()
         for mode in ["跟随系统", "浅色", "深色"] {
@@ -57,11 +58,44 @@ extension App {
         if picker.ids.isEmpty { add(m, "按顺序点选要粘贴的卡片") }
         m.popUp(positioning: nil, at: NSPoint(x: 160, y: 36), in: panel.contentView)
     }
+    private func queueMenu() -> NSMenu {
+        let menu = NSMenu()
+        let queue = picker.queue
+        if queue.current != nil {
+            add(menu, (picker.canPaste ? "粘贴" : "复制") + "下一条    " + picker.nextKey, "qNext")
+        }
+        if queue.index > 0 {
+            add(menu, "上一步", "qBack")
+            add(menu, "从头开始", "qReset")
+        }
+        if queue.current != nil { add(menu, "跳过这一条", "qSkip") }
+        add(menu, "完成后保留队列", "qLock", checked: queue.locked)
+        menu.addItem(.separator())
+        let map = Dictionary(uniqueKeysWithValues: rows.map { ($0.clip.id, $0.clip) })
+        for (n, id) in queue.ids.enumerated() {
+            let sub = NSMenu()
+            add(sub, "复制一份入队", "qCopy." + String(n))
+            add(sub, "从队列移除", "qRemove." + String(n))
+            let title =
+                map[id].map { String($0.displayName.prefix(30)).replacingOccurrences(of: "\n", with: " ") }
+                ?? "记录已失效"
+            add(
+                menu,
+                (n == queue.index ? "→  " : n < queue.index ? "✓  " : "    ") + String(n + 1) + "   " + title,
+                submenu: sub)
+        }
+        menu.addItem(.separator())
+        add(menu, "清空队列", "qClear")
+        return menu
+    }
+    func showQueue() {
+        queueMenu().popUp(positioning: nil, at: NSPoint(x: 210, y: 32), in: panel.contentView)
+    }
     func menuNeedsUpdate(_ menu: NSMenu) {
-        guard menu === item.menu else { return }
+        guard menu === item?.menu else { return }
         menu.removeAllItems()
-        let info = Shortcut.choices[shortcut.index]
-        add(menu, "打开轻贴    " + (shortcut.active ? info.0 : "快捷键冲突"), "show")
+        let info = shortcut.label(.panel)
+        add(menu, "打开轻贴    " + (shortcut.active ? info : "快捷键冲突"), "show")
         add(menu, recorder.enabled ? "暂停记录" : "开始记录", "record")
         if let lastCaptured {
             add(menu, "本次启动最近记录于 " + lastCaptured.formatted(date: .omitted, time: .standard))
@@ -69,12 +103,12 @@ extension App {
         if !picker.problem.isEmpty { add(menu, picker.problem, "ack") }
         if picker.undoAvailable { add(menu, "撤销删除", "undo") }
         menu.addItem(.separator())
-        add(menu, "面板偏好", submenu: options())
-        let keys = NSMenu()
-        for (i, choice) in Shortcut.choices.enumerated() {
-            add(keys, choice.0, "key.\(i)", checked: i == shortcut.index && shortcut.active)
+        if !recorder.blocked && picker.queue.active {
+            add(menu, "逐条贴 · " + picker.queue.progress, submenu: queueMenu())
         }
-        add(menu, "唤出快捷键", submenu: keys)
+        add(menu, "面板偏好", submenu: options())
+        add(menu, "设置…", "preferences")
+        add(menu, "历史与空间…", "space")
         let apps = NSMenu()
         if let front = NSWorkspace.shared.frontmostApplication, let id = front.bundleIdentifier,
             id != Bundle.main.bundleIdentifier, !recorder.sources.contains(id)
@@ -110,7 +144,34 @@ extension App {
         case "undo": action(.undo)
         case "pin": action(.pin)
         case "latest", "previous": prefs.set(key == "latest", forKey: "latest")
-        case "single": prefs.set(!picker.singleClick, forKey: "singleClick")
+        case "preferences": showSettings()
+        case "space": showSettings(page: 2)
+        case "qNext": DispatchQueue.main.async { [weak self] in self?.next() }
+        case "qBack":
+            picker.queue.previous()
+            updateStatus()
+        case "qSkip":
+            picker.queue.skip()
+            updateStatus()
+        case "qClear":
+            picker.queue = PasteQueue()
+            updateStatus()
+        case "qLock":
+            picker.queue.locked.toggle()
+            updateStatus()
+        case "qReset":
+            picker.queue.rewind()
+            updateStatus()
+        case "qRemove":
+            if let i = Int(fields[1]) {
+                picker.queue.remove(i)
+                updateStatus()
+            }
+        case "qCopy":
+            if let i = Int(fields[1]) {
+                picker.queue.duplicate(i)
+                updateStatus()
+            }
         case "theme":
             prefs.set(fields[1], forKey: "theme")
             applyTheme()
@@ -125,13 +186,6 @@ extension App {
             var ids = recorder.sources
             if !ids.insert(fields[1]).inserted { ids.remove(fields[1]) }
             recorder.sources = ids
-        case "key":
-            if let n = Int(fields[1]), !shortcut.bind(n) {
-                shortcut.bind(shortcut.index)
-                alert("快捷键已占用", "请换一组，或通过菜单栏打开。")
-            } else {
-                notice("")
-            }
         case "clear":
             let alert = NSAlert()
             alert.messageText = "要清理轻贴的本机历史吗？"
@@ -143,6 +197,8 @@ extension App {
             guard result == .alertFirstButtonReturn || result == .alertThirdButtonReturn else { return }
             hide()
             picker.start([])
+            picker.queue = PasteQueue()
+            updateStatus()
             picker.undoAvailable = false
             Assets.thumbnails.removeAllObjects()
             library.submit { try $0.clear(includeFavorites: result == .alertThirdButtonReturn) }
@@ -163,8 +219,8 @@ extension App {
         case "help":
             alert(
                 "轻贴 · QingTie",
-                "按 " + Shortcut.choices[shortcut.index].0
-                    + " 打开历史。输入搜索，方向键切换，空格预览，回车粘贴，⇧回车贴纯文本。⌘C 仅复制，⌘D 收藏，Delete 删除。多选时按点选顺序组合，⇧回车勾选。\n\n开启记录后，新内容保存在本机。普通历史最多保留 30 天、5000 条，图片预算 1 GB。敏感标记与应用排除无法识别所有秘密，处理敏感内容前请暂停记录。\n\n自动恢复可选，菜单退出不会重启。强制结束进程可能触发恢复，离线期间可能有漏记。"
+                "按 " + shortcut.label(.panel)
+                    + " 打开历史。输入搜索，方向键切换，空格预览，回车按偏好操作，⇧回车贴纯文本。⌘C 仅复制，⌘D 收藏，Delete 删除。多选后可一次组合或点「逐条贴」排队。右键编辑收藏与分组。\n\n开启记录后，新内容保存在本机。可在设置中查看和调整历史期限、数量与原图上限。敏感标记与应用排除无法识别所有秘密，处理敏感内容前请暂停记录。\n\n自动恢复可选，菜单退出不会重启。强制结束进程可能触发恢复，离线期间可能有漏记。"
             )
         case "quit":
             RecoveryState.disarm()

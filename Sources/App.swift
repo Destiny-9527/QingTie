@@ -16,15 +16,28 @@ import SwiftUI
 #endif
 
 final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
-    let prefs = UserDefaults.standard
-    let shortcut = Shortcut()
-    let library = Library(folder: RecoveryState.root)
-    lazy var recorder = Recorder(library, board: .general, settings: prefs)
-    lazy var picker = Picker(folder: library.folder)
+    let prefs: UserDefaults
+    let shortcut: Shortcut
+    let library: Library
+    let recorder: Recorder
+    let picker: Picker
+    init(prefs: UserDefaults = .standard, folder: URL = RecoveryState.root, board: NSPasteboard = .general) {
+        self.prefs = prefs
+        shortcut = Shortcut(prefs: prefs)
+        library = Library(folder: folder, preferences: prefs)
+        recorder = Recorder(library, board: board, settings: prefs)
+        picker = Picker(folder: folder, preferences: prefs)
+        super.init()
+    }
     lazy var ui = PanelUI(picker)
-    let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    var item: NSStatusItem?
     private var target: PasteTarget?
-    private var rows = [Row]()
+    var rows = [Row]()
+    var settingsState: SettingsState?
+    let auxiliary = DeckPanel(
+        contentRect: .zero, styleMask: [.titled, .closable, .nonactivatingPanel], backing: .buffered,
+        defer: false)
+    var editingFavorite = false
     var lastCaptured: Date?
     private var observers = [Any]()
     private var timer: Timer?
@@ -46,14 +59,16 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         applyTheme()
         Assets.thumbnails.totalCostLimit = 12_000_000
         Assets.thumbnails.countLimit = 48
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        self.item = item
         item.button?.imagePosition = .imageOnly
         let menu = NSMenu()
         menu.delegate = self
         item.menu = menu
         picker.enabled = recorder.enabled
         picker.act = { [weak self] a in self?.action(a) }
-        shortcut.onPress = { [weak self] in self?.toggle() }
-        shortcut.bind(shortcut.index)
+        shortcut.onPress = { [weak self] role in self?.hotkey(role) }
+        refreshKeys()
         updateStatus()
         recorder.changed = { [weak self] id in self?.picker.current = id }
         recorder.captured = { [weak self] in self?.lastCaptured = Date() }
@@ -64,6 +79,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         library.didChange = { [weak self] rows, restored in
             guard let self else { return }
             self.rows = rows
+            if let settings = self.settingsState {
+                settings.history = rows.map(\.clip)
+                if settings.tab == 2 { settings.reload() }
+            }
             if self.panel.isVisible {
                 self.picker.sync(
                     rows,
@@ -71,7 +90,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                         || self.picker.category != .all || self.picker.multi, restored: restored)
             }
         }
-        library.failure = { [weak self] text in self?.notice(text, sticky: true) }
+        library.failure = { [weak self] text in
+            self?.notice(text, sticky: true)
+            if self?.settingsState?.saving == true { self?.settingsState?.complete(text) }
+            if self?.editingFavorite == true { self?.alert("未能保存收藏", text) }
+        }
         library.submit { try $0.prune() }
         if !RecoveryState.preview && recovery.status == .enabled { armRecovery() }
         if CommandLine.arguments.contains("--recovered") {
@@ -120,12 +143,16 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func updateStatus() {
         picker.enabled = recorder.enabled
         monitor()
+        guard let item else { return }
         let symbol =
             picker.problem.isEmpty
             ? (recorder.enabled ? "clipboard" : "pause.circle") : "exclamationmark.circle"
         item.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "轻贴")
         let state = recorder.enabled ? "记录中" : "记录已暂停"
-        item.button?.toolTip = "轻贴 · " + (picker.problem.isEmpty ? state : picker.problem)
+        let queue = picker.queue.active ? " · 逐条贴 " + picker.queue.progress : ""
+        item.button?.toolTip = "轻贴 · " + (picker.problem.isEmpty ? state + queue : picker.problem)
+        item.button?.imagePosition = picker.queue.active ? .imageLeading : .imageOnly
+        item.button?.title = picker.queue.active ? " " + picker.queue.progress : ""
     }
     private func monitor() {
         if recorder.enabled && !recorder.blocked {
@@ -214,10 +241,34 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     }
                 })
         }
+        auxiliary.isReleasedWhenClosed = false
+        auxiliary.hidesOnDeactivate = false
+        auxiliary.level = .floating
+        observers.append(
+            center.addObserver(forName: NSWindow.willCloseNotification, object: auxiliary, queue: .main) {
+                [weak self] _ in
+                guard let self else { return }
+                self.settingsState?.listen(nil)
+                self.settingsState = nil
+                self.editingFavorite = false
+                self.auxiliary.contentView = nil
+            })
+        observers.append(
+            center.addObserver(forName: NSWindow.didResignKeyNotification, object: auxiliary, queue: .main) {
+                [weak self] _ in
+                self?.settingsState?.listen(nil)
+            })
         if let local = NSEvent.addLocalMonitorForEvents(
             matching: [.keyDown, .leftMouseDown, .rightMouseDown],
             handler: { [weak self] e in
-                guard let self, self.panel.isVisible, !self.handling else { return e }
+                guard let self else { return e }
+                if e.window == self.auxiliary, e.type == .keyDown, let state = self.settingsState,
+                    state.recording != nil
+                {
+                    state.key(e)
+                    return nil
+                }
+                guard self.panel.isVisible, !self.handling else { return e }
                 if e.type == .keyDown {
                     guard e.window == self.panel || e.window == self.ui.preview else { return e }
                     if e.window == self.ui.preview, e.modifierFlags.contains(.command), e.keyCode == 8 {
@@ -239,9 +290,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         monitor()
         if recorder.blocked {
             hide()
+            auxiliary.close()
+            picker.queue = PasteQueue()
+            updateStatus()
+            shortcut.observeOption(false)
             Assets.thumbnails.removeAllObjects()
-        } else if !shortcut.active {
-            shortcut.bind(shortcut.index)
+        } else {
+            refreshKeys()
         }
     }
     var screen: NSScreen? {
@@ -270,7 +325,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             show()
         }
     }
-    func show() {
+    func show(favorites: Bool = false) {
         guard !recorder.blocked, !handling, !opening else { return }
         poll()
         setTarget(PasteTarget())
@@ -282,6 +337,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if self.firstShown { self.prefs.set(true, forKey: "welcomed") }
             self.firstShown = true
             self.picker.start(self.rows)
+            if favorites {
+                self.picker.category = .favorite
+                self.picker.filter()
+            }
             self.ui.show(on: screen)
         }
     }
@@ -291,7 +350,29 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         picker.cancelSearch()
     }
     func action(_ command: Action) {
+        picker.cancelClick()
         switch command {
+        case .configure: showSettings()
+        case .editFavorite(let id): editFavorite(id)
+        case .moveFavorite(let id, let step):
+            guard let i = picker.rows.firstIndex(where: { $0.clip.id == id }),
+                picker.rows.indices.contains(i + step)
+            else { return }
+            let neighbor = picker.rows[i + step].clip.id
+            library.submit { try $0.moveFavorite(id, before: neighbor, after: step > 0) }
+        case .appendQueue(let id): enqueue(id)
+        case .createQueue:
+            guard !picker.ids.isEmpty else { return }
+            if picker.queue.active {
+                for id in picker.ids { picker.queue.append(id) }
+            } else {
+                picker.queue.start(picker.ids)
+            }
+            picker.multi = false
+            picker.ids = []
+            queued()
+        case .queueMenu: showQueue()
+        case .queueNext: next()
         case .close: hide()
         case .preview:
             if picker.chosen != nil {
@@ -340,7 +421,62 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         library.finishUndo()
     }
 
-    private func commit(_ command: Action) {
+    func refreshKeys() {
+        shortcut.refresh()
+        picker.nextKey = shortcut.registered(.next) ? shortcut.label(.next) : "下一条"
+    }
+    func hotkey(_ role: HotKeyRole) {
+        guard !recorder.blocked, !handling else { return }
+        if auxiliary.isVisible {
+            if role == .panel { auxiliary.close() }
+            return
+        }
+        switch role {
+        case .panel: toggle()
+        case .next: next()
+        case .append:
+            guard recorder.enabled else {
+                notice("请先开启记录，或从面板右键加入队列。")
+                return
+            }
+            poll()
+            let version = recorder.version
+            library.settled { [weak self] in
+                guard let self, !self.recorder.blocked, self.recorder.enabled else { return }
+                guard let id = self.picker.current, self.recorder.board.changeCount == version,
+                    self.rows.contains(where: { $0.clip.id == id })
+                else {
+                    self.notice("没有可加入的当前记录。")
+                    return
+                }
+                self.enqueue(id)
+            }
+        }
+    }
+    func enqueue(_ id: String) {
+        picker.queue.append(id)
+        queued()
+    }
+    func queued() {
+        let action = shortcut.registered(.next) ? "切到目标位置按 " + picker.nextKey : "从面板点下一条"
+        notice("已入队 " + String(picker.queue.ids.count) + " 项，" + action)
+    }
+    func next() {
+        guard !handling, !recorder.blocked else { return }
+        guard let id = picker.queue.current else {
+            notice(picker.queue.active ? "本轮已结束，可从队列重新开始。" : "请先选择多条记录，点「逐条贴」。")
+            if !panel.isVisible { show() }
+            return
+        }
+        if !panel.isKeyWindow && recorder.board.name == .general { setTarget(PasteTarget()) }
+        guard let clip = rows.first(where: { $0.clip.id == id })?.clip else {
+            notice("队列当前项已失效，请跳过或移除。")
+            if !panel.isVisible { show() }
+            return
+        }
+        commit(.paste, queued: clip)
+    }
+    func commit(_ command: Action, queued: Clip? = nil) {
         guard !handling, !picker.waiting, !recorder.blocked else { return }
         let copy: Bool
         let plain: Bool
@@ -356,18 +492,19 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             plain = false
         }
         do {
-            let entries = try picker.commitClips()
+            let entries = try queued.map { [$0] } ?? picker.commitClips()
             guard !entries.isEmpty else { return }
             poll()
-            let board = NSPasteboard.general
+            let board = recorder.board
             let before = board.changeCount
             // 只复制模式从不向其他应用发送按键。
-            let send = !copy && picker.canPaste
+            let send = !copy && picker.canPaste && board.name == .general
             if send && !AXIsProcessTrusted() { throw PasteFailure.noAccess }
-            let objects = try Clipboard.prepare(entries, folder: library.folder, plain: plain)
+            let usePlain = plain || (!copy && picker.plainDefault && entries.allSatisfy { !$0.text.isEmpty })
+            let objects = try Clipboard.prepare(entries, folder: library.folder, plain: usePlain)
             if send && target?.matches() != true { throw PasteFailure.target }
             let count = try Clipboard.write(objects, to: board, expected: before)
-            let representsOriginal = entries.count == 1 && !(plain && entries[0].hasBlob)
+            let representsOriginal = entries.count == 1 && !(usePlain && entries[0].hasBlob)
             recorder.wrote(count, id: representsOriginal ? entries[0].id : nil)
             let stay = picker.pinned
             handling = true
@@ -375,7 +512,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 picker.previewing = false
                 ui.layoutPreview()
             }
-            if stay {
+            if stay && panel.isVisible {
                 // 非激活面板先交还按键焦点，再仅以浮窗展示。
                 panel.orderOut(nil)
                 panel.orderFront(nil)
@@ -391,17 +528,28 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                         guard !self.recorder.blocked, let dest else { throw PasteFailure.sent }
                         try dest.sendPaste(board: board, version: count)
                     }
-                    self.picker.multi = false
-                    self.picker.ids = []
+                    if let queued {
+                        if !send && board.changeCount != count { throw PasteFailure.changed }
+                        self.picker.queue.advance(sent: queued.id)
+                        self.updateStatus()
+                    } else {
+                        self.picker.multi = false
+                        self.picker.ids = []
+                    }
                     if entries.count == 1 { self.library.submit { try $0.touch(entries[0].id) } }
                     if !send { self.notice("已复制，请在目标位置按 ⌘V。") }
                 } catch {
                     self.notice(error.localizedDescription)
-                    if !self.recorder.blocked && !self.panel.isVisible, let screen = self.screen {
+                    if !self.recorder.blocked && !self.panel.isVisible && board.name == .general,
+                        let screen = self.screen
+                    {
                         self.ui.show(on: screen)
                     }
                 }
             }
-        } catch { notice(error.localizedDescription) }
+        } catch {
+            notice(error.localizedDescription)
+            if queued != nil && !panel.isVisible && recorder.board.name == .general { show() }
+        }
     }
 }

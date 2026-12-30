@@ -32,6 +32,8 @@ struct Source: Codable, Equatable {
     static let unknown = Source(id: "", name: "未知来源")
 }
 enum ClipError: String, LocalizedError {
+    case duplicate = "已有相同的文本，请直接收藏那条记录。"
+    case changed = "历史已变化，请检查最新的清理范围后重新应用。"
     case store = "历史库暂时不可用，请检查可用空间和目录权限。"
     case disk = "空间紧张，已跳过这张图片。"
     case budget = "图片超过存储预算，请整理收藏后再试。"
@@ -51,6 +53,11 @@ struct Incoming {
     var extra: Data? = nil
     var format = ""
 }
+struct Favorite: Codable, Equatable {
+    var alias = ""
+    var group = ""
+    var order: Int?
+}
 struct Clip: Codable, Identifiable {
     let id: String
     let kind: Kind
@@ -62,6 +69,17 @@ struct Clip: Codable, Identifiable {
     var source: Source
     var date: Date
     var favorite: Bool
+    // 可选字段兼容 0.1 保存的 JSON。
+    var detail: Favorite?
+    var group: String { detail?.group ?? "" }
+    var alias: String { detail?.alias ?? "" }
+    var displayName: String { alias.isEmpty ? title : alias }
+    static func favoriteOrder(_ a: Clip, _ b: Clip) -> Bool {
+        let x = a.detail?.order ?? Int.max
+        let y = b.detail?.order ?? Int.max
+        if x != y { return x < y }
+        return a.date == b.date ? a.id < b.id : a.date > b.date
+    }
     var hasBlob: Bool { bytes > 0 }
     var title: String {
         if kind == .image { return "截图 " + dimensions }
@@ -76,7 +94,9 @@ struct Clip: Codable, Identifiable {
         default: return "\(kind.rawValue) · \(text.count) 字"
         }
     }
-    var searchValue: String { (title + " " + source.name + " " + kind.rawValue).foldForSearch }
+    var searchValue: String {
+        [title, source.name, kind.rawValue, alias, group].joined(separator: " ").foldForSearch
+    }
     init(_ input: Incoming, source: Source, date: Date = Date()) throws {
         var hash = SHA256()
         for item in [input.kind.rawValue, input.text, input.format] + input.files.map(\.absoluteString) {
@@ -111,7 +131,18 @@ extension String {
         folding(options: [.caseInsensitive, .widthInsensitive], locale: Locale(identifier: "zh_CN"))
     }
 }
-struct Limits {
+struct Limits: Equatable {
+    static func load(_ prefs: UserDefaults) -> Limits {
+        guard let values = prefs.dictionary(forKey: "limits") as? [String: Int],
+            let days = values["days"], let count = values["count"], let bytes = values["bytes"],
+            days > 0, count > 0, bytes > 0
+        else { return Limits() }
+        return Limits(days: days, count: count, bytes: bytes)
+    }
+    func save(_ prefs: UserDefaults) {
+        prefs.set(["days": days, "count": count, "bytes": bytes], forKey: "limits")
+    }
+
     var days = 30
     var count = 5000
     var bytes = 1_000_000_000
@@ -210,10 +241,13 @@ final class History {
             removeBlob(Self.blob(in: folder, id: c.id))
         }
     }
-    private func apply(_ updated: Clip? = nil, removing removed: [Clip] = [], hold: Bool = false) throws {
+    private func apply(
+        _ updated: Clip? = nil, edits: [Clip] = [], removing removed: [Clip] = [], hold: Bool = false
+    ) throws {
         try exec("BEGIN IMMEDIATE")
         do {
             if let updated { try put(updated) }
+            for edited in edits { try put(edited) }
             if !removed.isEmpty {
                 let ptr = try statement("DELETE FROM clips WHERE id=?")
                 defer { sqlite3_finalize(ptr) }
@@ -231,6 +265,10 @@ final class History {
             try? exec("ROLLBACK")
             throw error
         }
+        if !edits.isEmpty {
+            let changed = Dictionary(uniqueKeysWithValues: edits.map { ($0.id, $0) })
+            items = items.map { changed[$0.id] ?? $0 }
+        }
         let gone = Set(removed.map(\.id))
         items.removeAll { gone.contains($0.id) || $0.id == updated?.id }
         if let updated {
@@ -244,7 +282,10 @@ final class History {
             throw ClipError.large
         }
         var c = try Clip(input, source: source, date: now)
-        c.favorite = items.first { $0.id == c.id }?.favorite ?? false
+        if let old = items.first(where: { $0.id == c.id }) {
+            c.favorite = old.favorite
+            c.detail = old.detail
+        }
         let rest = items.filter { $0.id != c.id }
         let expired = limits.expired([c] + rest, now: now)
         guard !expired.contains(where: { $0.id == c.id }) else { throw ClipError.budget }
@@ -280,7 +321,51 @@ final class History {
     func toggle(_ id: String) throws {
         guard var c = items.first(where: { $0.id == id }) else { return }
         c.favorite.toggle()
+        if !c.favorite { c.detail = nil }
         try apply(c)
+    }
+    func editFavorite(_ id: String, alias: String, group: String, newText: String? = nil) throws {
+        guard var item = items.first(where: { $0.id == id }) else { throw ClipError.missing }
+        let info = Favorite(
+            alias: alias.trimmingCharacters(in: .whitespacesAndNewlines),
+            group: group.trimmingCharacters(in: .whitespacesAndNewlines), order: item.detail?.order)
+        if let newText, newText != item.text {
+            guard !item.text.isEmpty, !newText.isEmpty else { throw ClipError.invalid }
+            guard newText.utf8.count <= 2_000_000 else { throw ClipError.large }
+            var copy = try Clip(Incoming(kind: Kind.classify(newText), text: newText), source: item.source)
+            guard !items.contains(where: { $0.id == copy.id }) else { throw ClipError.duplicate }
+            copy.favorite = true
+            copy.detail = info
+            // 修改正文只生成新的纯文本收藏，原始格式仍可从历史找回。
+            item.favorite = false
+            item.detail = nil
+            try apply(copy, edits: [item])
+        } else {
+            item.favorite = true
+            item.detail = info
+            try apply(item)
+        }
+    }
+    func moveFavorite(_ id: String, before other: String, after: Bool) throws {
+        var ordered = items.filter(\.favorite).sorted(by: Clip.favoriteOrder)
+        guard let i = ordered.firstIndex(where: { $0.id == id }) else { return }
+        let c = ordered.remove(at: i)
+        guard let j = ordered.firstIndex(where: { $0.id == other }) else { return }
+        ordered.insert(c, at: j + (after ? 1 : 0))
+        var edits = [Clip]()
+        for (i, var c) in ordered.enumerated() where c.detail?.order != i {
+            var detail = c.detail ?? Favorite()
+            detail.order = i
+            c.detail = detail
+            edits.append(c)
+        }
+        try apply(edits: edits)
+    }
+    func configure(_ value: Limits, approved: Set<String>, now: Date = Date()) throws {
+        let victims = value.expired(items, now: now)
+        guard victims.allSatisfy({ approved.contains($0.id) }) else { throw ClipError.changed }
+        if !victims.isEmpty { try apply(removing: victims) }
+        limits = value
     }
     func delete(_ id: String) throws {
         guard let c = items.first(where: { $0.id == id }) else { return }

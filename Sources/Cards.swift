@@ -154,7 +154,8 @@ struct Card: View {
                 } else {
                     Image(systemName: symbol).foregroundStyle(tint).frame(width: 20)
                 }
-                Text(c.source.name).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
+                Text(c.alias.isEmpty ? c.source.name : c.alias).font(.system(size: 12.5, weight: .semibold))
+                    .lineLimit(1)
                 Spacer(minLength: 0)
                 Text(stamp).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                 if let rank {
@@ -176,7 +177,7 @@ struct Card: View {
                     ).padding(.vertical, 2).background(
                         Color.jade.opacity(0.12), in: RoundedRectangle(cornerRadius: 5))
                 }
-                Text(row.label).lineLimit(1).truncationMode(.middle)
+                Text(c.group.isEmpty ? row.label : c.group).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 0)
                 Image(systemName: c.favorite ? "star.fill" : "star").foregroundStyle(
                     c.favorite ? Color.orange : Color.secondary.opacity(0.7))
@@ -200,7 +201,7 @@ struct PreviewBody: View {
     @ObservedObject var model: Picker
     var body: some View {
         VStack(spacing: 0) {
-            if let c = model.selected {
+            if model.previewing, let c = model.selected {
                 HStack {
                     Text(c.source.name).fontWeight(.medium)
                     Text(c.kind.rawValue).foregroundStyle(.secondary)
@@ -224,9 +225,11 @@ struct PreviewBody: View {
                 Divider()
                 if c.kind == .image {
                     Picture(clip: c, folder: model.folder, full: true).id(c.id).padding(12)
+                } else if c.kind == .files {
+                    FilePreview(files: c.files).id(c.id)
                 } else {
                     ScrollView {
-                        Text(c.kind == .files ? c.files.map(\.path).joined(separator: "\n") : c.text)
+                        Text(c.text)
                             .font(.system(size: 15, design: c.kind == .code ? .monospaced : .default))
                             .lineSpacing(4)
                             .frame(maxWidth: .infinity, alignment: .leading).padding(18).textSelection(.enabled)

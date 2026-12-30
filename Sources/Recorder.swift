@@ -4,21 +4,25 @@ import AppKit
 final class Library {
     private let work = DispatchQueue(label: "QingTie.history", qos: .userInitiated)
     private var db: History?
+    private let prefs: UserDefaults
     private var cache = [String: Row]()
     let folder: URL
     var didChange: ([Row], String?) -> Void = { _, _ in }
     var failure: (String) -> Void = { _ in }
-    init(folder: URL) { self.folder = folder }
+    init(folder: URL, preferences: UserDefaults = .standard) {
+        self.folder = folder
+        self.prefs = preferences
+    }
     func submit(restoring id: String? = nil, _ operation: @escaping (History) throws -> Void) {
         work.async { [self] in
             do {
-                if db == nil { db = try History(folder: folder) }
+                if db == nil { db = try History(folder: folder, limits: Limits.load(prefs)) }
                 guard let db else { return }
                 try operation(db)
                 var next = [String: Row]()
                 let rows = db.items.map { c -> Row in
                     var row = cache[c.id] ?? Row(c)
-                    if row.clip.source != c.source { row = Row(c) }
+                    if row.clip.source != c.source || row.clip.detail != c.detail { row = Row(c) }
                     row.clip = c
                     next[c.id] = row
                     return row

@@ -58,6 +58,10 @@ enum Category: String, CaseIterable {
 }
 enum Action {
     case paste, plain, copy, close, preview
+    case configure, createQueue, queueNext, queueMenu
+    case editFavorite(String)
+    case appendQueue(String)
+    case moveFavorite(String, Int)
     case favorite(String)
     case remove(String)
     case undo, options, pause, pin, refresh, enable, focus, inspect
@@ -82,6 +86,14 @@ final class Picker: ObservableObject {
     var act: (Action) -> Void = { _ in }
     @Published var density: Density { didSet { preferences.set(density.rawValue, forKey: "density") } }
     @Published var pinned: Bool { didSet { preferences.set(pinned, forKey: "pinned") } }
+    @Published var group: String?
+    @Published var queue = PasteQueue()
+    @Published var nextKey = "下一条"
+    private var clickWork: DispatchWorkItem?
+    func cancelClick() {
+        clickWork?.cancel()
+        clickWork = nil
+    }
     @Published var multi = false
     @Published var ids: [String] = []
     @Published var targetName = "仅复制"
@@ -103,7 +115,6 @@ final class Picker: ObservableObject {
         guard let chosen else { return nil }
         return rows.first { $0.clip.id == chosen }?.clip
     }
-    var singleClick: Bool { preferences.bool(forKey: "singleClick") }
     var latest: Bool { preferences.bool(forKey: "latest") }
     private(set) var snapshot: [Row] = []
     private var revision = 0
@@ -122,6 +133,7 @@ final class Picker: ObservableObject {
         pending = false
         query = ""
         category = .all
+        group = nil
         multi = false
         ids = []
         previewing = false
@@ -144,13 +156,21 @@ final class Picker: ObservableObject {
         pending = items.count > next.count
         let altered =
             next.count != snapshot.count
-            || zip(next, snapshot).contains { $0.clip.favorite != $1.clip.favorite || $0.clip.id != $1.clip.id }
+            || zip(next, snapshot).contains {
+                $0.clip.favorite != $1.clip.favorite || $0.clip.id != $1.clip.id
+                    || $0.clip.detail != $1.clip.detail || $0.clip.source != $1.clip.source
+            }
         snapshot = next
         if altered { filter(reset: false) }
     }
     func filter(reset: Bool = true) {
         cancelSearch()
-        let source = snapshot
+        if let group, !favoriteGroups.contains(group) { self.group = nil }
+        let source =
+            category == .favorite
+            ? snapshot.filter { $0.clip.favorite && (group == nil || $0.clip.group == group) }.sorted {
+                Clip.favoriteOrder($0.clip, $1.clip)
+            } : snapshot
         let tag = category
         let term = query
         let v = revision
@@ -179,6 +199,7 @@ final class Picker: ObservableObject {
         search.asyncAfter(deadline: .now() + 0.035, execute: job)
     }
     func cancelSearch() {
+        cancelClick()
         revision += 1
         work?.cancel()
         work = nil
@@ -186,6 +207,7 @@ final class Picker: ObservableObject {
     }
     func choose(_ index: Int, ensure: Bool = true) {
         guard rows.indices.contains(index) else { return }
+        cancelClick()
         chosen = rows[index].clip.id
         if ensure { scrollToken += 1 }
     }
@@ -203,8 +225,23 @@ final class Picker: ObservableObject {
         if cmd { multi = true }
         if multi {
             if !twice { toggle(rows[index].clip.id) }
-        } else if singleClick ? !twice : twice {
-            act(.paste)
+        } else {
+            let single = GestureChoice.click.read(preferences)
+            let double = GestureChoice.double.read(preferences)
+            if twice {
+                if single != double { activate(.double) }
+            } else if single == double {
+                activate(.click)
+            } else if single != .select {
+                let id = chosen
+                let pendingClick = DispatchWorkItem { [weak self] in
+                    guard let self, self.chosen == id, !self.multi else { return }
+                    self.activate(.click)
+                }
+                clickWork = pendingClick
+                DispatchQueue.main.asyncAfter(
+                    deadline: .now() + NSEvent.doubleClickInterval, execute: pendingClick)
+            }
         }
     }
     func commitClips() throws -> [Clip] {
@@ -241,7 +278,7 @@ final class Picker: ObservableObject {
             {
                 if waiting || e.isARepeat { return true }
                 choose(n - 1)
-                if multi { toggle(rows[n - 1].clip.id) } else { act(.paste) }
+                if multi { toggle(rows[n - 1].clip.id) } else { activate(.digit) }
                 return true
             }
             switch e.keyCode {
@@ -274,7 +311,13 @@ final class Picker: ObservableObject {
             if multi && (flags.contains(.shift) || ids.isEmpty) {
                 if let chosen { toggle(chosen) }
             } else {
-                act(flags.contains(.shift) ? .plain : .paste)
+                if flags.contains(.shift) {
+                    act(.plain)
+                } else if multi {
+                    act(.paste)
+                } else {
+                    activate(.enter)
+                }
             }
         default: return false
         }

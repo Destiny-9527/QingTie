@@ -154,7 +154,7 @@ enum Tests {
             try Clipboard.read(
                 board, version: board.changeCount, source: fake, excluded: Set(Clipboard.excludedSources))
                 == nil, "来源标记排除")
-        let lib = Library(folder: root.appendingPathComponent("isolated"))
+        let lib = Library(folder: root.appendingPathComponent("isolated"), preferences: defaults)
         let recorder = Recorder(lib, board: board, settings: defaults)
         check(!recorder.enabled, "首次默认暂停")
         recorder.set(true)
@@ -263,6 +263,7 @@ enum Tests {
         check(pastes == 2, "单击模式下双击不会贴两次")
         defaults.set(false, forKey: "singleClick")
         picker.act = { _ in }
+        try releaseChecks(root.appendingPathComponent("v2"), board: board, png: png)
         try visual(picker, store: store, png: png)
         if CommandLine.arguments.contains("--benchmark") {
             try benchmark(folder: root, png: png, defaults: defaults)

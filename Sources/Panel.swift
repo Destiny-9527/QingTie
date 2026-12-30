@@ -110,8 +110,26 @@ struct Deck: View {
             .frame(maxWidth: 180, alignment: .leading).fixedSize(horizontal: false, vertical: true)
             Divider().frame(height: 13)
             if !model.rows.isEmpty { Text("\(model.index+1) / \(model.rows.count)").monospacedDigit() }
+            if model.category == .favorite {
+                Menu(model.group.map { $0.isEmpty ? "未分组" : $0 } ?? "全部分组") {
+                    Button("全部分组") {
+                        model.group = nil
+                        model.filter()
+                    }
+                    ForEach(model.favoriteGroups, id: \.self) { name in
+                        Button(name.isEmpty ? "未分组" : name) {
+                            model.group = name
+                            model.filter()
+                        }
+                    }
+                }.frame(maxWidth: 120)
+            }
             if model.multi {
                 Button("已选 \(model.ids.count) 项 · 查看顺序") { model.act(.inspect) }.foregroundStyle(Color.jade)
+            }
+            if model.queue.active && !model.multi {
+                Button((narrow ? model.queue.progress : model.queueTitle) + " ▾") { model.act(.queueMenu) }
+                    .foregroundStyle(Color.jade)
             }
             if !model.problem.isEmpty {
                 Text(model.problem).help(model.problem).foregroundStyle(.orange).layoutPriority(1)
@@ -125,7 +143,7 @@ struct Deck: View {
                 Button("有新内容 · 刷新") { model.act(.refresh) }.disabled(model.multi).foregroundStyle(Color.jade)
             }
             Spacer(minLength: 0)
-            if !narrow && !model.multi && model.problem.isEmpty {
+            if !narrow && !model.multi && !model.queue.active && model.problem.isEmpty {
                 Text(model.query.isEmpty ? "←  →  切换" : "↑  ↓  切换")
             }
             Button(model.previewing ? "收起" : (narrow ? "预览" : "预览  ␣")) { model.act(.preview) }.disabled(
@@ -133,10 +151,21 @@ struct Deck: View {
             if !model.multi && model.canPaste {
                 Button(narrow ? "仅复制" : "仅复制  ⌘C") { model.act(.copy) }.disabled(model.chosen == nil)
             }
+            if model.multi {
+                Button(model.queue.active ? "追加到队列" : "逐条贴") { model.act(.createQueue) }.disabled(
+                    model.ids.isEmpty || model.waiting
+                )
+                .foregroundStyle(Color.jade).help("按多选顺序放入队列，每次只贴一条")
+            } else if model.queue.current != nil {
+                Button(
+                    (model.canPaste ? "贴下一条" : "复制下一条")
+                        + (narrow || model.nextKey == "下一条" ? "" : "  " + model.nextKey)
+                ) { model.act(.queueNext) }.foregroundStyle(Color.jade)
+            }
             Button {
-                model.act(.paste)
+                if model.multi { model.act(.paste) } else { model.activate(.enter) }
             } label: {
-                Text((model.multi ? "组合" : "") + (model.canPaste ? "粘贴" : "复制") + "  ↩").fontWeight(.semibold)
+                Text((model.multi ? "组合" : "") + model.enterTitle + "  ↩").fontWeight(.semibold)
                     .foregroundStyle(.white).padding(.horizontal, 13).frame(height: 29)
                     .background(Color(red: 0, green: 0.45, blue: 0.37), in: RoundedRectangle(cornerRadius: 9))
             }.disabled(model.waiting || (model.multi ? model.ids.isEmpty : model.chosen == nil))
@@ -153,7 +182,9 @@ struct Deck: View {
                         Image(systemName: model.enabled ? "doc.on.clipboard" : "lock.shield").font(
                             .system(size: 26)
                         ).foregroundStyle(Color.jade)
-                        if !model.query.isEmpty || model.category != .all {
+                        if model.category == .favorite && model.query.isEmpty && model.group == nil {
+                            Text("点卡片上的星标收藏，右键可编辑别名和分组。")
+                        } else if !model.query.isEmpty || model.category != .all {
                             Text("没有匹配的记录")
                         } else if model.enabled {
                             Text("历史为空。复制一段文字或截图后，在这里找回它。")

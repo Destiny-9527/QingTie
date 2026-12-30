@@ -143,6 +143,7 @@ final class RailView: NSScrollView {
         return visible.first { cardFrame($0).contains(point) }
     }
     override func mouseDown(with e: NSEvent) {
+        model.cancelClick()
         guard let n = index(at: e) else { return }
         let start = e.locationInWindow
         let x = contentView.bounds.minX
@@ -169,7 +170,13 @@ final class RailView: NSScrollView {
         menuID = c.id
         model.choose(i)
         let menu = NSMenu()
-        for (n, title) in [c.favorite ? "取消收藏" : "收藏", "预览", "仅复制", "删除记录"].enumerated() {
+        let titles = [
+            c.favorite ? "取消收藏" : "收藏", "预览", "仅复制", "删除记录", c.favorite ? "编辑收藏与分组…" : "收藏到分组…", "加入逐条粘贴",
+            "收藏上移", "收藏下移",
+        ]
+        for n in [0, 4, 6, 7, 1, 2, 5, 3] {
+            let title = titles[n]
+            if n >= 6 && model.category != .favorite { continue }
             if model.multi && n == 2 { continue }
             let item = menu.addItem(withTitle: title, action: #selector(contextAction(_:)), keyEquivalent: "")
             item.target = self
@@ -183,6 +190,9 @@ final class RailView: NSScrollView {
         case 0: model.act(.favorite(menuID))
         case 1: model.act(.preview)
         case 2: model.act(.copy)
+        case 4: model.act(.editFavorite(menuID))
+        case 5: model.act(.appendQueue(menuID))
+        case 6, 7: model.act(.moveFavorite(menuID, item.tag == 6 ? -1 : 1))
         default: model.act(.remove(menuID))
         }
     }

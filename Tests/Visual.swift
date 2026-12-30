@@ -89,6 +89,13 @@ extension Tests {
         window.setFrame(NSRect(x: frame.minX, y: frame.minY, width: 1440, height: 244), display: true)
         run(0.4)
         try snapshot("compact")
+        picker.multi = false
+        picker.queue.start(picker.ids)
+        picker.nextKey = "⌃⌥N"
+        run()
+        try snapshot("queue")
+        picker.queue = PasteQueue()
+        picker.multi = true
         picker.query = "峰值"
         picker.filter()
         run()
